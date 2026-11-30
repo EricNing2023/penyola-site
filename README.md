@@ -37,6 +37,15 @@ Fonts: Manrope, SIL Open Font License 1.1 (`assets/fonts/OFL.txt`).
 `RELEASED = True` in `build.py` (live since 2026-11-06): the badges link to the App Store and pages carry the Smart App Banner.
 `robots.txt` must stay open to every crawler, AI crawlers included (GPTBot, Google-Extended, CCBot and the rest), for pages and images
 (user's decision, 2026-11-10). penyola.com is DNS-only at Cloudflare, so Cloudflare's bot blocking does not apply; keep it that way.
+
+## Files for AI assistants and agents (ships with 1.0.1)
+
+`AGENT_FILES` in `build.py` writes `llms.txt` (a Markdown index for AI assistants) and `guides.json` (the same as data):
+what Penyola is and costs, every guide the app ships (read from the release tree's `site_catalog.json` and
+`hosted_catalog.json`, so the list follows the app), the planning guides filed under the guide they cover
+(`GUIDE_PAGES`), and each page's last-checked date and official sources. Text only: no coordinates or map data.
+It stays off until 1.0.1 is live (user, 2026-11-30). Preview without touching the repository by building a copy with
+`--agent-files`. Release-day steps are in `penyola-release-v2/PLAN-1.01.md` under "Website for 1.0.1".
 Map images carry a visible "© Penyola · penyola.com" credit, repeated as text under the map.
 The build also writes `robots.txt`, `sitemap.xml` and the IndexNow key file; after a push run
 `python3 ../penyola-release/tools/ping_indexnow.py`.

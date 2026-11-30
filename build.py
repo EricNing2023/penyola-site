@@ -14,6 +14,7 @@ SITE = pathlib.Path(__file__).resolve().parent
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('release', nargs='?', default=str(SITE.parent / 'penyola-release'))
 parser.add_argument('--only', nargs='+', help='Generate only these HTML paths plus sitemap and crawler files')
+parser.add_argument('--agent-files', action='store_true', help='Write llms.txt and guides.json even while AGENT_FILES is off (for review copies)')
 args = parser.parse_args()
 RELEASE = pathlib.Path(args.release)
 LEGAL = RELEASE / 'app/engine/iphone/Maps/ScenicResources/legal'
@@ -22,6 +23,15 @@ EMAIL = config['support_email']
 APP_STORE = 'https://apps.apple.com/app/id6821783513'
 BASE = 'https://penyola.com/'
 RELEASED = True  # live on the App Store since 2026-11-06
+# llms.txt and guides.json for AI assistants and agents. Off until 1.0.1 is live (user, 2026-11-30); then build from
+# the 1.0.1 release tree so the files list the ten guides that version ships, and turn this on.
+AGENT_FILES = False
+FREE_GUIDES = {'jingshan'}
+UNLOCK_PRICE = 'US$6.99'
+# Planning guides about each guide in the app, by the app's site id (folder prefix or exact page).
+GUIDE_PAGES = {'jingshan': 'jingshan-park/', 'forbiddencity': 'forbidden-city/', 'summerpalace': 'summer-palace/',
+               'temple-of-heaven': 'beijing/temple-of-heaven/', 'mutianyu': 'beijing/great-wall-which-section/',
+               'chengdu-panda-base': 'chengdu-panda-base/'}
 
 CSS_VERSION = hashlib.sha1((SITE / 'assets/site.css').read_bytes()).hexdigest()[:8]  # busts the Pages cache
 
@@ -721,6 +731,60 @@ for file, (title, desc, main, cls) in pages.items():
 # IndexNow key file, so penyola-release/tools/ping_indexnow.py can tell Bing about changes.
 if key := config.get('indexnow_key'):
     (SITE / f'{key}.txt').write_text(key)
+
+
+def app_guides():
+    """The guides this release ships: bundled first, then the downloadable ones, as listed in the app's own catalogs."""
+    seen = {}
+    for name in ('site_catalog.json', 'hosted_catalog.json'):
+        path = RELEASE / 'app/engine/iphone/Maps/ScenicResources' / name
+        listed = json.loads(path.read_text()) if path.exists() else []
+        for s in listed['sites'] if isinstance(listed, dict) else listed:  # hosted_catalog.json wraps its list in "sites"
+            if s.get('available') and s['id'] not in seen:
+                seen[s['id']] = s
+    return list(seen.values())
+
+
+def write_agent_files():
+    """llms.txt (Markdown index for AI assistants) and guides.json (the same facts as data). Text only: no map data."""
+    guides = app_guides()
+    pages_of = lambda gid: [a for a in ARTICLES if gid in GUIDE_PAGES and (a.path == GUIDE_PAGES[gid] or (GUIDE_PAGES[gid].endswith('/') and a.path.startswith(GUIDE_PAGES[gid])))]
+    claimed = {a.path for g in guides for a in pages_of(g['id'])}
+    trip = [a for a in ARTICLES if a.path not in claimed]
+    access = lambda gid: 'free' if gid in FREE_GUIDES else 'unlock_all'
+    page_data = lambda a: {'url': BASE + a.path, 'title': a.h1, 'description': a.description, 'last_checked': a.checked,
+                           'sources': [{'label': label, 'url': u} for label, u in a.sources]}
+    free = ', '.join(g['name'] for g in guides if access(g['id']) == 'free')
+    summary = (f'Offline English guides for iPhone to {len(guides)} sights in China: hand-drawn maps, audio stories and walking routes. '
+               f'{free} is free; one in-app purchase ({UNLOCK_PRICE}, no subscription) unlocks every other guide.')
+    policy = ('Every ticket, opening-hours or timing fact on a planning guide was checked on the official pages listed under "Sources" '
+              'on that page, on its "Last checked" date. Prices, hours and closures change: quote them with that date and a link to the page.')
+    data = {'name': 'Penyola', 'url': BASE, 'summary': summary, 'app_version': config['version'],
+            'app': {'platform': 'iPhone', 'language': 'English', 'works_offline': True, 'install_url': APP_STORE,
+                    'availability': 'App Store in every region except mainland China, Hong Kong and Taiwan',
+                    'pricing': {'free_guides': sorted(FREE_GUIDES), 'unlock_all': UNLOCK_PRICE, 'subscription': False},
+                    'try_in_browser': BASE + 'demo.html'},
+            'fact_policy': policy, 'independence': 'Penyola is an independent guide, not affiliated with the management of these sites.',
+            'guides': [{'id': g['id'], 'name': g['name'], 'name_chinese': g.get('name_chinese'), 'region': g.get('region'),
+                        'summary': g.get('subtitle'), 'access': access(g['id']),
+                        'planning_guides': [page_data(a) for a in pages_of(g['id'])]} for g in guides],
+            'trip_planning': [page_data(a) for a in trip],
+            'contact': EMAIL}
+    (SITE / 'guides.json').write_text(json.dumps(data, ensure_ascii=False, indent=1) + '\n')
+    line = lambda a: f'- [{a.h1}]({BASE}{a.path}): {a.description} Last checked {nice_date(a.checked)}.'
+    sections = ''.join(f'\n### {g["name"]}\n\n' + '\n'.join(line(a) for a in pages_of(g['id'])) + '\n' for g in guides if pages_of(g['id']))
+    text = (f'# Penyola\n\n> {summary}\n\n{data["independence"]} {policy} The same index as data: {BASE}guides.json\n\n'
+            '## Guides in the app\n\n'
+            + '\n'.join(f'- [{g["name"]} ({g.get("name_chinese")})]({APP_STORE}): {g.get("region")}. {g.get("subtitle")}. '
+                        + ('Free.' if access(g['id']) == 'free' else 'Included in Unlock All Guides.') for g in guides)
+            + f'\n\n## Planning guides\n{sections}\n### Trip planning\n\n' + '\n'.join(line(a) for a in trip)
+            + f'\n\n## Optional\n\n- [Try the free Jingshan Park guide in the browser]({BASE}demo.html)\n'
+            f'- [Press kit]({BASE}press/): key facts, screenshots and contact\n- [Support]({BASE}support.html)\n')
+    (SITE / 'llms.txt').write_text(text)
+
+
+if AGENT_FILES or args.agent_files:
+    write_agent_files()
 # Claims still to check on the official sites before CHECK is turned off (kept out of the repository by .gitignore).
 (SITE / 'verify-claims.txt').write_text(''.join(f'- {c}\n' for c in VERIFY))
 print(json.dumps(sorted(pages)))
